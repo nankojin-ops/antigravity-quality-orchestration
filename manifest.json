@@ -1,0 +1,56 @@
+{
+  "name": "antigravity-quality-orchestration",
+  "version": "2.0.0",
+  "agents": [
+    "code-reviewer.md",
+    "design-challenger.md",
+    "implementer.md",
+    "qa-engineer.md",
+    "qa-test-designer.md",
+    "security-reviewer.md",
+    "system-architect.md",
+    "tech-lead.md",
+    "verification-auditor.md"
+  ],
+  "skills": [
+    "architecture-design",
+    "design-challenge",
+    "implementation",
+    "implementation-planning",
+    "independent-code-review",
+    "qa-execution",
+    "qa-test-design",
+    "quality-harness",
+    "release-delivery",
+    "remediation-triage",
+    "security-review",
+    "task-intake",
+    "verification-audit"
+  ],
+  "hooks": [
+    ".agents/hooks.json"
+  ],
+  "harness": [
+    ".agents/harness/config.json",
+    ".agents/harness/harness.mjs",
+    ".agents/harness/lib/common.mjs",
+    ".agents/harness/lib/gates.mjs",
+    ".agents/harness/lib/git-ops.mjs",
+    ".agents/harness/lib/policy.mjs",
+    ".agents/harness/hooks/session-start.mjs",
+    ".agents/harness/hooks/pre-tool-use.mjs",
+    ".agents/harness/hooks/post-tool-use.mjs",
+    ".agents/harness/hooks/stop-gate.mjs",
+    ".agents/harness/tests/harness.test.mjs"
+  ],
+  "templates": [
+    "TEMPLATES/acceptance.md",
+    "TEMPLATES/design.md",
+    "TEMPLATES/findings.md",
+    "TEMPLATES/task-brief.md",
+    "TEMPLATES/task-plan.md",
+    "TEMPLATES/test-matrix.md",
+    "TEMPLATES/verification.md"
+  ],
+  "total_files": 46
+}
