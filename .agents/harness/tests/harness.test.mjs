@@ -1327,3 +1327,149 @@ test('16. CLI parseArgs, prepare-branch created flag, state transition guards, a
   }
 });
 
+test('17. Circuit breaker regression: stop-gate repeated/total limits, ESCALATED --force guards, gate-check streak escalation, and findings.md duplicate ID override', () => {
+  // (a) stop-gate: 同一理由の連続2回（計3回目）で自動 ESCALATED & allow、--force なしの resume/init を拒否し resume --force でリセット再開
+  const env1 = setupTempRepo();
+  try {
+    const agentsDir = path.join(env1.repoDir, '.agents');
+    const commonCtx = {
+      workspacePaths: [env1.repoDir],
+      cwd: env1.repoDir,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      continuationActive: false,
+    };
+    const taskId = 'cb-repeated';
+    runHarness(env1.repoDir, ['init', '--task-id', taskId]);
+
+    const r1 = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx);
+    assert.equal(r1.decision, 'continue');
+    assert.match(r1.reason, /同一理由 1\/2/);
+
+    const r2 = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx);
+    assert.equal(r2.decision, 'continue');
+    assert.match(r2.reason, /同一理由 2\/2/);
+
+    const r3 = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx);
+    assert.equal(r3.decision, 'allow');
+
+    const statePath1 = path.join(env1.repoDir, 'artifacts', 'agent-quality', taskId, 'harness-state.json');
+    const stAfter = JSON.parse(fs.readFileSync(statePath1, 'utf8'));
+    assert.equal(stAfter.status, 'ESCALATED');
+    assert.match(stAfter.escalatedReason, /同一の未完了理由/);
+
+    // ESCALATED 中の --force なし resume / init は拒否される
+    const failResume = runHarness(env1.repoDir, ['resume'], false);
+    assert.equal(failResume.status, 1);
+    const failInit = runHarness(env1.repoDir, ['init', '--task-id', taskId], false);
+    assert.equal(failInit.status, 1);
+
+    // resume --force で再開でき、カウンタがリセットされる
+    const forcedResume = runHarness(env1.repoDir, ['resume', '--force']);
+    assert.equal(forcedResume.data.status, 'IN_PROGRESS');
+    const stResumed = JSON.parse(fs.readFileSync(statePath1, 'utf8'));
+    assert.equal(stResumed.stopGateContinuations, 0);
+    assert.equal(stResumed.repeatedStopGateCount, 0);
+  } finally {
+    env1.cleanup();
+  }
+
+  // (b) stop-gate: 累計上限 (maxStopContinuations=5) 超過（計6回目）で自動 ESCALATED & allow
+  const env2 = setupTempRepo();
+  try {
+    const agentsDir = path.join(env2.repoDir, '.agents');
+    const commonCtx = {
+      workspacePaths: [env2.repoDir],
+      cwd: env2.repoDir,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      continuationActive: false,
+    };
+    const taskId = 'cb-total';
+    runHarness(env2.repoDir, ['init', '--task-id', taskId]);
+    const taskDir = path.join(env2.repoDir, 'artifacts', 'agent-quality', taskId);
+
+    // 1回目・2回目: task-brief 未記入（同一理由 1/2, 2/2）
+    assert.equal(runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx).decision, 'continue');
+    assert.equal(runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx).decision, 'continue');
+
+    // 3回目・4回目: preflight 通過後に design.md 未記入（別の理由で 1/2, 2/2）
+    fillValidPreflight(taskDir, taskId);
+    assert.equal(runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx).decision, 'continue');
+    assert.equal(runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx).decision, 'continue');
+
+    // 5回目: Gate A 通過後に Gate B 未記入（別の理由で 1/2、累計 5/5）
+    fillValidGateA(taskDir, taskId);
+    const r5 = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx);
+    assert.equal(r5.decision, 'continue');
+    assert.match(r5.reason, /Stop継続 5\/5/);
+
+    // 6回目: 累計上限超過により自動 ESCALATED & allow
+    const r6 = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', commonCtx);
+    assert.equal(r6.decision, 'allow');
+
+    const stAfter = JSON.parse(fs.readFileSync(path.join(taskDir, 'harness-state.json'), 'utf8'));
+    assert.equal(stAfter.status, 'ESCALATED');
+    assert.match(stAfter.escalatedReason, /強制継続回数上限/);
+  } finally {
+    env2.cleanup();
+  }
+
+  // (c) gate-check: 連続5回失敗で自動 ESCALATED (exit 2)
+  const env3 = setupTempRepo();
+  try {
+    const taskId = 'cb-gate-streak';
+    runHarness(env3.repoDir, ['init', '--task-id', taskId]);
+
+    for (let i = 1; i <= 4; i++) {
+      const res = runHarness(env3.repoDir, ['gate-check', '--gate', 'preflight'], false);
+      assert.equal(res.status, 1);
+      assert.equal(res.data.consecutiveFailures, i);
+    }
+
+    const escRes = runHarness(env3.repoDir, ['gate-check', '--gate', 'preflight'], false);
+    assert.equal(escRes.status, 2);
+    assert.equal(escRes.data.escalated, true);
+    assert.equal(escRes.data.state.status, 'ESCALATED');
+  } finally {
+    env3.cleanup();
+  }
+
+  // (d) findings.md: 重複 ID は後続行（最新ラウンド）で上書き評価される
+  const env4 = setupTempRepo();
+  try {
+    const taskId = 'dup-finding-id';
+    runHarness(env4.repoDir, ['init', '--task-id', taskId]);
+    const taskDir = path.join(env4.repoDir, 'artifacts', 'agent-quality', taskId);
+    fillValidPreflight(taskDir, taskId);
+    fillValidGateA(taskDir, taskId);
+    fillValidGateB(taskDir, taskId);
+    fs.writeFileSync(path.join(env4.repoDir, 'src', 'index.js'), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\n', 'utf8');
+    const fr = runHarness(env4.repoDir, ['freeze']);
+
+    // 1行目 OPEN -> 2行目 FIXED なら最新行が優先され Gate E 通過
+    fillValidGateDE(taskDir, taskId, fr.data.headSha, fr.data.treeHash, 1, {
+      findingRows: [
+        '| FIND-001 | code-reviewer | P1 | src/index.js:1 | repro | high | bug | pending | - | OPEN |',
+        '| FIND-001 | code-reviewer | P1 | src/index.js:1 | repro | high | bug | fixed | pass | FIXED |',
+      ].join('\n'),
+    });
+    const passOverride = runHarness(env4.repoDir, ['gate-check', '--gate', 'E']);
+    assert.equal(passOverride.data.ok, true);
+
+    // 逆に 1行目 FIXED -> 2行目 OPEN なら最新行が優先され Gate E 不合格
+    fillValidGateDE(taskDir, taskId, fr.data.headSha, fr.data.treeHash, 1, {
+      findingRows: [
+        '| FIND-001 | code-reviewer | P1 | src/index.js:1 | repro | high | bug | fixed | pass | FIXED |',
+        '| FIND-001 | code-reviewer | P1 | src/index.js:1 | repro | high | bug | regression | fail | OPEN |',
+      ].join('\n'),
+    });
+    const failOverride = runHarness(env4.repoDir, ['gate-check', '--gate', 'E'], false);
+    assert.equal(failOverride.data.ok, false);
+    assert.ok(failOverride.data.errors.some((e) => e.includes('FIND-001')));
+  } finally {
+    env4.cleanup();
+  }
+});
+
+

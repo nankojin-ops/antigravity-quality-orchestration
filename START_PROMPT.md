@@ -33,8 +33,8 @@ Gate E 合格後、`review.diff` を物理削除および `.gitignore` 除外確
 - `.agents/AGENTS.md` と `quality-harness` / `release-delivery` スキルに従い、各ゲートで `harness.mjs gate-check` を通過してから次工程へ進んでください。
 - 各Subagentには、必要な資料のパス・読み取り範囲・変更可否・期待出力を明示してください（ただし `qa-test-designer` は実装ブラインド徹底のため `tools: []` 構成なので、task brief・受入条件・承認済み設計の本文をプロンプトへ直接渡してください）。
 - Gate C 完了時は `harness.mjs freeze` で差分を凍結し、同一revision・`Frozen tree hash` をレビューと監査の対象にしてください。
-- 指摘事項は `findings.md` に統合し、修正・再テスト・再レビューを最大3サイクルまで実施してください（修正時は `harness.mjs unfreeze --reason remediation` を実行）。
-- 3サイクルで合格できなければ人間へエスカレーション（`harness.mjs escalate`）してください。
+- Gate A（設計反証）および Gate C（実装↔QA）の差し戻しは各最大2回、Gate E の修正サイクルは最大3回を上限としてください（修正時は `harness.mjs unfreeze --reason remediation` を実行。P3 のみを理由に修正サイクルを開始しないでください）。
+- 修正サイクル上限を超過した場合、または環境制約（`INCOMPLETE`）などコード修正で解消不能な問題で詰まった場合は、即座に `harness.mjs escalate` または `harness.mjs block` で停止し、人間の指示なしに `resume` や再 `init` で再開しないでください。
 - ユーザーの既存変更を破壊・上書きせず、Gate F のコミットにも混入させないでください。
 
 まずプリフライトと task brief を作成し、その後 Gate A から Gate F まで順に進めてください。最終判定は証跡に基づいて行ってください。
