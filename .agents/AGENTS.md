@@ -62,7 +62,7 @@
 17. P0 / P1 は必ず修正する。P2 は修正するか、`## Accepted risks` に Issue ID・影響・回避策・承認者を記録して `ACCEPTED` とする（P2 のみ残存で収束しない場合はリスク受容を優先検討する）。P3 は対応判断を記録するのみで、P3 を理由に修正サイクルを開始しない。
 18. 修正を行う前に `node .agents/harness/harness.mjs unfreeze --reason remediation` を実行する。修正後は対象テストと回帰テストを再実行し、再び `freeze` → Gate D 並列再レビューを行う。Round 2 以降の再レビュー依頼では、前回指摘の解消確認と修正差分による新たな P0 / P1 回帰の検証にスコープを限定する旨を明記する。
 19. 同じ根本原因や同一検証エラーが2回連続で解消しない場合は、局所パッチの反復を止め、残サイクルを消費し切らずに `harness.mjs block` または `harness.mjs escalate` で人間判断を仰ぐ。
-20. 最大3回の修正サイクル（`unfreeze` が上限超過で自動拒否）で合格しない場合は `ESCALATED` となり人間へ引き継ぐ。`ESCALATED` 状態になったタスクを人間の明示指示なしに `resume` や再 `init` で再開してはならない。合格時は `acceptance.md` を作成し、`harness.mjs gate-check --gate E` を通過する。
+20. 最大3回の修正サイクル（`unfreeze` が上限超過で自動拒否）で合格しない場合は `ESCALATED` となり人間へ引き継ぐ。`ESCALATED` 状態になったタスクを人間の明示指示なしに `resume` や再 `init` で再開してはならない（人間が追加修正を許可する場合は `harness.mjs resume --force --extra-cycles <n>` で `cycleCount` を保持したまま上限を加算して再開する）。合格時は `acceptance.md` を作成し、`harness.mjs gate-check --gate E` を通過する。
 
 ### Gate F：クリーンアップ・自動コミット・GitHub自動プッシュ
 

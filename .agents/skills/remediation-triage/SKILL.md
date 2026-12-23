@@ -22,4 +22,4 @@ description: Consolidates independent review and QA findings, assigns severity a
 - `findings.md` は過去ラウンドの `OPEN` 行を別テーブルに残さず、同一テーブル内の `Status` 列を規定トークン（`FIXED` / `RESOLVED` / `CLOSED` / `ACCEPTED` 等、補足括弧なし）でインプレース更新する。
 - 同じ根本原因・同一エラーが2回連続で解消しない場合、または環境制約（`INCOMPLETE`）でコード修正不能な場合は、残サイクルを消費し切らずに `block` または `escalate` する。
 - 修正前に `node .agents/harness/harness.mjs unfreeze --reason remediation` を実行し、修正後に再度 `freeze` して新しい `Frozen tree hash` と `Review round` で再レビューする。
-- 修正サイクル上限（既定3回）を超過した場合、`unfreeze` は自動拒否され `ESCALATED` 状態となるため、人間へエスカレーションする。`ESCALATED` 後は人間の明示指示なしに `resume` や再 `init` でループを再開しない。
+- 修正サイクル上限（既定3回）を超過した場合、`unfreeze` は自動拒否され `ESCALATED` 状態となるため、人間へエスカレーションする。`ESCALATED` 後は人間の明示指示なしに `resume` や再 `init` でループを再開しない。人間の判断で追加修正を許可して再開する場合は、`node .agents/harness/harness.mjs resume --force --extra-cycles <n>` を使用する（`cycleCount` は保持したまま `maxRemediationCycles` を加算する）。

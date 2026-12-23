@@ -64,7 +64,7 @@ node --test .agents/harness/tests/harness.test.mjs
 - `qa-test-designer` は `tools: []`（実装ブラインド強制・親が資料本文を直接渡す）、`code-reviewer` / `security-reviewer` は `view_file` / `grep_search` / `find_by_name` のみ（読み取り専用）、`qa-engineer` / `verification-auditor` は読み取り系 + `run_command`（非破壊コマンド限定）の構成です。
 - 品質記録（`artifacts/agent-quality/`）および一時差分（`review.diff`）は自動で `.gitignore`（既存変更がある場合は `.git/info/exclude`、worktree対応）へ登録され、`release` 実行時に `review.diff` は物理削除されるため、コミットには本番コード・テスト（および初回のみ自動追記された `.gitignore`）だけが含まれます。
 - モデルの具体名は固定せず `pro` / `inherit` ティア指定を使用しています。環境で `pro` が使えない場合は `inherit` へ置き換えてください。
-- **ループ防止・サーキットブレーカー**：Gate A（設計反証）・Gate C（実装↔QA）の差し戻しは各最大2回、Gate E の修正サイクルは最大3回を上限としています。さらに、`stop-gate.mjs` は同一理由の連続超過（`maxRepeatedStopReason`: 既定2回）または累計超過（`maxStopContinuations`: 既定5回）、`gate-check` は連続失敗（`maxConsecutiveGateFailures`: 既定5回）で自動的に `ESCALATED` へ遷移し停止します。`ESCALATED` 状態のタスクは人間の確認後に `resume --force`（または `init --force`）でのみ再開できます。
+- **ループ防止・サーキットブレーカー**：Gate A（設計反証）・Gate C（実装↔QA）の差し戻しは各最大2回、Gate E の修正サイクルは最大3回を上限としています。さらに、`stop-gate.mjs` は同一理由の連続超過（`maxRepeatedStopReason`: 既定2回）または累計超過（`maxStopContinuations`: 既定5回）、`gate-check` は連続失敗（`maxConsecutiveGateFailures`: 既定5回）で自動的に `ESCALATED` へ遷移し停止します。`ESCALATED` 状態のタスクは人間の確認後に `resume --force`（または `init --force`）でのみ再開でき、修正サイクル上限超過後に追加修正を許可する場合は `resume --force --extra-cycles <n>` で `cycleCount` の監査記録を保持したまま `maxRemediationCycles` を加算できます。
 
 ## 公式ドキュメント
 

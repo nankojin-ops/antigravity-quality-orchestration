@@ -47,6 +47,7 @@ description: Operates the deterministic orchestration harness CLI (node .agents/
    node .agents/harness/harness.mjs unfreeze --reason remediation
    ```
    - `cycleCount` を加算し `round` を進める。上限（既定3回）を超える4回目は自動拒否され、`ESCALATED` 状態へ遷移する。
+   - 修正サイクル上限で `ESCALATED` になった後、人間が追加修正を許可して再開する場合は `resume --force --extra-cycles <n>` を使用する（`cycleCount` の監査記録は維持したまま `maxRemediationCycles` を加算）。
 
 6. **クリーンアップと納品（Gate F）**
    ```bash
@@ -59,10 +60,14 @@ description: Operates the deterministic orchestration harness CLI (node .agents/
    ```bash
    node .agents/harness/harness.mjs status --json
    node .agents/harness/harness.mjs block --reason "<理由>"
-   node .agents/harness/harness.mjs resume
+   node .agents/harness/harness.mjs resume [--force] [--extra-cycles <n>]
    node .agents/harness/harness.mjs escalate --reason "<理由>"
    ```
    - ユーザー判断待ちや認証不足で一時停止したい場合は `block`、3サイクル超過等で人間引き継ぎする場合は `escalate` を実行する。これらを実行すると `Stop` Hook の強制継続が安全に解除される。
+   - 停止原因ごとの再開方法：
+     - `block` による一時停止：`resume` で続きのゲートから再開可能。
+     - `stop-gate` / `gate-check` 上限超過による `ESCALATED`：`resume --force` で連続失敗カウンタが `0` にリセットされて再開可能。
+     - 修正サイクル上限超過による `ESCALATED`：コード修正なしで進むなら `resume --force`、追加修正を許可するなら `resume --force --extra-cycles <n>`（`--force` 併用必須・1以上の整数、`cycleCount` を保持したまま `maxRemediationCycles` を加算）で再開する。人間の明示指示なしに `--force` や `--extra-cycles` を実行してはならない。
 
 ## Antigravity Lifecycle Hooks の動作
 
