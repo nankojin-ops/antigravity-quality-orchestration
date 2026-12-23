@@ -1472,4 +1472,102 @@ test('17. Circuit breaker regression: stop-gate repeated/total limits, ESCALATED
   }
 });
 
+test('18. resume --extra-cycles requires --force, validates positive integer, preserves cycleCount, logs audit entry, and extends remediation limit', () => {
+  const env = setupTempRepo();
+  try {
+    const taskId = 'extra-cycles-test';
+    runHarness(env.repoDir, ['init', '--task-id', taskId]);
+    const taskDir = path.join(env.repoDir, 'artifacts', 'agent-quality', taskId);
+    fillValidPreflight(taskDir, taskId);
+    fillValidGateA(taskDir, taskId);
+    fillValidGateB(taskDir, taskId);
+    fs.writeFileSync(path.join(env.repoDir, 'src', 'feature.js'), 'export const v = 1;\n', 'utf8');
+    runHarness(env.repoDir, ['freeze']);
 
+    // --force なしの --extra-cycles は BLOCKED / IN_PROGRESS でも拒否される
+    runHarness(env.repoDir, ['block', '--reason', 'manual check']);
+    const failNoForceBlocked = runHarness(env.repoDir, ['resume', '--extra-cycles', '2'], false);
+    assert.equal(failNoForceBlocked.status, 1);
+    assert.match(failNoForceBlocked.data.message || failNoForceBlocked.raw, /--force/);
+    runHarness(env.repoDir, ['resume']);
+
+    // 修正サイクルを 3/3 まで使い切り、4回目で ESCALATED
+    for (let i = 1; i <= 3; i++) {
+      const unf = runHarness(env.repoDir, ['unfreeze', '--reason', 'remediation']);
+      assert.equal(unf.data.cycleCount, i);
+      assert.equal(unf.data.maxRemediationCycles, 3);
+      runHarness(env.repoDir, ['freeze']);
+    }
+    const esc1 = runHarness(env.repoDir, ['unfreeze', '--reason', 'remediation'], false);
+    assert.equal(esc1.status, 2);
+    assert.equal(esc1.data.escalated, true);
+    assert.equal(esc1.data.state.status, 'ESCALATED');
+
+    // --force なしの resume / resume --extra-cycles 2 は拒否
+    assert.equal(runHarness(env.repoDir, ['resume'], false).status, 1);
+    assert.equal(runHarness(env.repoDir, ['resume', '--extra-cycles', '2'], false).status, 1);
+
+    // 不正な --extra-cycles は拒否
+    for (const badVal of ['0', '-1', '1.5', 'abc', '']) {
+      const badRes = runHarness(env.repoDir, ['resume', '--force', '--extra-cycles', badVal], false);
+      assert.equal(badRes.status, 1, `Expected failure for --extra-cycles "${badVal}"`);
+    }
+    const missingVal = runHarness(env.repoDir, ['resume', '--force', '--extra-cycles'], false);
+    assert.equal(missingVal.status, 1);
+
+    // --extra-cycles なしの resume --force では cycleCount / maxRemediationCycles が変わらない
+    const plainForce = runHarness(env.repoDir, ['resume', '--force']);
+    assert.equal(plainForce.data.status, 'IN_PROGRESS');
+    assert.equal(plainForce.data.cycleCount, 3);
+    assert.equal(plainForce.data.maxRemediationCycles, 3);
+    assert.equal(plainForce.data.extraCycles, 0);
+
+    // 再度 unfreeze すると即座に ESCALATED に戻る
+    const esc2 = runHarness(env.repoDir, ['unfreeze', '--reason', 'remediation'], false);
+    assert.equal(esc2.status, 2);
+    assert.equal(esc2.data.escalated, true);
+
+    // resume --force --extra-cycles 2 で cycleCount=3 のまま上限が 5 に拡張される
+    const extended = runHarness(env.repoDir, ['resume', '--force', '--extra-cycles', '2']);
+    assert.equal(extended.data.ok, true);
+    assert.equal(extended.data.status, 'IN_PROGRESS');
+    assert.equal(extended.data.cycleCount, 3);
+    assert.equal(extended.data.extraCycles, 2);
+    assert.equal(extended.data.maxRemediationCycles, 5);
+    assert.match(extended.data.message, /3\/5 \(\+2\)/);
+
+    const statePath = path.join(taskDir, 'harness-state.json');
+    const st = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.equal(st.cycleCount, 3);
+    assert.equal(st.maxRemediationCycles, 5);
+
+    // 監査ログに extraCycles と変更前後の上限が記録されている
+    const auditLines = fs
+      .readFileSync(path.join(taskDir, 'logs', 'harness-audit.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const extLog = auditLines.findLast((entry) => entry.event === 'resume');
+    assert.equal(extLog.force, true);
+    assert.equal(extLog.cycleCount, 3);
+    assert.equal(extLog.extraCycles, 2);
+    assert.equal(extLog.previousMaxRemediationCycles, 3);
+    assert.equal(extLog.maxRemediationCycles, 5);
+
+    // 4回目・5回目は成功し、6回目で再び ESCALATED
+    for (let i = 4; i <= 5; i++) {
+      const unf = runHarness(env.repoDir, ['unfreeze', '--reason', 'remediation']);
+      assert.equal(unf.data.ok, true);
+      assert.equal(unf.data.cycleCount, i);
+      assert.equal(unf.data.maxRemediationCycles, 5);
+      runHarness(env.repoDir, ['freeze']);
+    }
+    const esc3 = runHarness(env.repoDir, ['unfreeze', '--reason', 'remediation'], false);
+    assert.equal(esc3.status, 2);
+    assert.equal(esc3.data.escalated, true);
+    assert.equal(esc3.data.cycleCount, 5);
+    assert.equal(esc3.data.maxRemediationCycles, 5);
+  } finally {
+    env.cleanup();
+  }
+});

@@ -43,6 +43,7 @@ const VALUE_FLAGS = new Set([
   'check',
   'cmd',
   'commit-message',
+  'extra-cycles',
   'repo',
 ]);
 
@@ -132,7 +133,7 @@ Commands:
   cleanup-diff    [--task-id <id>] [--json]
   release         [--task-id <id>] [--commit-message <msg>] [--remote <remote>] [--branch <branch>] [--dry-run] [--push-only] [--json]
   block           --reason "<reason>" [--task-id <id>] [--json]
-  resume          [--task-id <id>] [--force] [--json]
+  resume          [--task-id <id>] [--force] [--extra-cycles <n>] [--json]
   escalate        --reason "<reason>" [--task-id <id>] [--json]
 
 Global Options:
@@ -967,10 +968,33 @@ function cmdResume(repoRoot, config, flags, asJson) {
       `タスク "${state.taskId}" は ESCALATED（人間エスカレーション済み）のため自動再開できません。人間の確認・指示後に再開する場合は "--force" を明示指定してください。`
     );
   }
+
+  const prevMaxCycles = state.maxRemediationCycles || config.maxRemediationCycles || 3;
+  const currentCycles = state.cycleCount || 0;
+  let extraCycles = 0;
+
+  if (flags['extra-cycles'] !== undefined) {
+    if (!flags.force) {
+      throw new Error(
+        '修正サイクル上限を拡張する --extra-cycles は、人間の確認・指示を前提とした "--force" との併用が必須です。'
+      );
+    }
+    const rawExtra = String(flags['extra-cycles']).trim();
+    if (!/^\d+$/.test(rawExtra)) {
+      throw new Error(`--extra-cycles には 1 以上の整数を指定してください (指定値: "${rawExtra}")。`);
+    }
+    extraCycles = Number.parseInt(rawExtra, 10);
+    if (!Number.isSafeInteger(extraCycles) || extraCycles < 1) {
+      throw new Error(`--extra-cycles には 1 以上の安全な整数を指定してください (指定値: "${rawExtra}")。`);
+    }
+  }
+
+  const nextMaxCycles = prevMaxCycles + extraCycles;
   const updated = writeState(repoRoot, config, {
     ...state,
     status: 'IN_PROGRESS',
     blockedReason: null,
+    maxRemediationCycles: nextMaxCycles,
     stopGateContinuations: 0,
     lastStopGateKey: null,
     repeatedStopGateCount: 0,
@@ -980,14 +1004,27 @@ function cmdResume(repoRoot, config, flags, asJson) {
   writeActivePointer(repoRoot, config, state.taskId);
   appendAuditLog(repoRoot, config, state.taskId, {
     event: 'resume',
+    force: Boolean(flags.force),
+    cycleCount: currentCycles,
+    extraCycles,
+    previousMaxRemediationCycles: prevMaxCycles,
+    maxRemediationCycles: nextMaxCycles,
   });
+
+  const cycleNote =
+    extraCycles > 0
+      ? ` | 修正枠: ${currentCycles}/${nextMaxCycles} (+${extraCycles})`
+      : '';
   printResult(
     {
       ok: true,
       taskId: state.taskId,
       status: updated.status,
       currentGate: updated.currentGate,
-      message: `タスク "${state.taskId}" を IN_PROGRESS に復帰しました (Gate: ${updated.currentGate})。`,
+      cycleCount: currentCycles,
+      extraCycles,
+      maxRemediationCycles: nextMaxCycles,
+      message: `タスク "${state.taskId}" を IN_PROGRESS に復帰しました (Gate: ${updated.currentGate}${cycleNote})。`,
     },
     asJson
   );
