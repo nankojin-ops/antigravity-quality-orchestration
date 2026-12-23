@@ -6,6 +6,9 @@
   "branchPrefix": "agent/",
   "defaultRemote": "origin",
   "maxRemediationCycles": 3,
+  "maxStopContinuations": 5,
+  "maxRepeatedStopReason": 2,
+  "maxConsecutiveGateFailures": 5,
   "gitignoreEntries": [
     "review.diff",
     "**/review.diff",

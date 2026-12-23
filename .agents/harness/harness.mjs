@@ -121,7 +121,7 @@ Usage:
   node .agents/harness/harness.mjs <command> [options]
 
 Commands:
-  init            --task-id <id> [--title <title>] [--branch <branch>] [--remote <remote>]
+  init            --task-id <id> [--title <title>] [--branch <branch>] [--remote <remote>] [--force]
   status          [--task-id <id>] [--json]
   prepare-branch  [--task-id <id>] [--branch <branch>] [--json]
   gate-check      --gate <preflight|A|B|C|D|E|F> [--task-id <id>] [--json]
@@ -132,7 +132,7 @@ Commands:
   cleanup-diff    [--task-id <id>] [--json]
   release         [--task-id <id>] [--commit-message <msg>] [--remote <remote>] [--branch <branch>] [--dry-run] [--push-only] [--json]
   block           --reason "<reason>" [--task-id <id>] [--json]
-  resume          [--task-id <id>] [--json]
+  resume          [--task-id <id>] [--force] [--json]
   escalate        --reason "<reason>" [--task-id <id>] [--json]
 
 Global Options:
@@ -190,6 +190,11 @@ function cmdInit(repoRoot, config, flags, asJson) {
   if (existingState && existingState.status === 'IN_PROGRESS' && !flags.force) {
     throw new Error(
       `タスク "${taskId}" は既に IN_PROGRESS です。現在の状態を確認するには "harness.mjs status --task-id ${taskId}" を実行してください。`
+    );
+  }
+  if (existingState && existingState.status === 'ESCALATED' && !flags.force) {
+    throw new Error(
+      `タスク "${taskId}" は ESCALATED（人間エスカレーション済み）のため自動再初期化できません。人間の確認後に再初期化する場合は --force を明示指定してください。`
     );
   }
 
@@ -267,6 +272,10 @@ function cmdInit(repoRoot, config, flags, asJson) {
     round: 1,
     cycleCount: 0,
     maxRemediationCycles: config.maxRemediationCycles || 3,
+    stopGateContinuations: 0,
+    lastStopGateKey: null,
+    repeatedStopGateCount: 0,
+    gateFailureStreak: { gate: null, count: 0, lastError: null },
     frozen: false,
     frozenAt: null,
     frozenHead: null,
@@ -411,12 +420,56 @@ function cmdGateCheck(repoRoot, config, flags, asJson) {
   });
 
   if (!check.ok) {
+    const firstErr = check.errors[0] || '';
+    const prevStreak = state.gateFailureStreak || { gate: null, count: 0, lastError: null };
+    const nextStreakCount = prevStreak.gate === check.gate ? (prevStreak.count || 0) + 1 : 1;
+    const maxConsecutive = config.maxConsecutiveGateFailures || 5;
+    const nextStreak = { gate: check.gate, count: nextStreakCount, lastError: firstErr };
+
+    if (nextStreakCount >= maxConsecutive) {
+      const escReason = `Gate ${check.gate} の検証が ${nextStreakCount} 回連続で不合格となったため自動停止し、人間へエスカレーションします (直近エラー: ${firstErr})。`;
+      const escalated = writeState(repoRoot, config, {
+        ...state,
+        status: 'ESCALATED',
+        escalatedAt: new Date().toISOString(),
+        escalatedReason: escReason,
+        gateFailureStreak: nextStreak,
+      });
+      appendAuditLog(repoRoot, config, state.taskId, {
+        event: 'gate-check-escalate-auto',
+        gate: check.gate,
+        consecutiveFailures: nextStreakCount,
+        reason: escReason,
+      });
+      printResult(
+        {
+          ok: false,
+          escalated: true,
+          gate: check.gate,
+          taskId: state.taskId,
+          errors: check.errors,
+          state: escalated,
+          message: `${escReason}\n- ${check.errors.join('\n- ')}`,
+        },
+        asJson,
+        true
+      );
+      process.exitCode = 2;
+      return;
+    }
+
+    writeState(repoRoot, config, {
+      ...state,
+      gateFailureStreak: nextStreak,
+    });
     const out = {
       ok: false,
       gate: check.gate,
       taskId: state.taskId,
       errors: check.errors,
-      message: `Gate ${check.gate} 不合格:\n- ${check.errors.join('\n- ')}`,
+      consecutiveFailures: nextStreakCount,
+      maxConsecutiveGateFailures: maxConsecutive,
+      message: `Gate ${check.gate} 不合格 (連続失敗 ${nextStreakCount}/${maxConsecutive}):\n- ${check.errors.join('\n- ')}`,
     };
     printResult(out, asJson, true);
     process.exitCode = 1;
@@ -433,6 +486,10 @@ function cmdGateCheck(repoRoot, config, flags, asJson) {
     ...state,
     currentGate: nextCurrent,
     gates: updatedGates,
+    stopGateContinuations: 0,
+    lastStopGateKey: null,
+    repeatedStopGateCount: 0,
+    gateFailureStreak: { gate: null, count: 0, lastError: null },
   });
 
   printResult(
@@ -454,6 +511,15 @@ function cmdFreeze(repoRoot, config, flags, asJson) {
     throw new Error(`タスク状態が "${state.status}" のため freeze できません。`);
   }
   const res = freezeSnapshot(repoRoot, config, state);
+  if (res.state && (res.state.stopGateContinuations > 0 || res.state.gateFailureStreak?.count > 0)) {
+    writeState(repoRoot, config, {
+      ...res.state,
+      stopGateContinuations: 0,
+      lastStopGateKey: null,
+      repeatedStopGateCount: 0,
+      gateFailureStreak: { gate: null, count: 0, lastError: null },
+    });
+  }
   appendAuditLog(repoRoot, config, state.taskId, {
     event: 'freeze',
     round: res.state.round,
@@ -567,6 +633,10 @@ function cmdUnfreeze(repoRoot, config, flags, asJson) {
       currentGate: 'C',
       cycleCount: nextCycle,
       round: nextRound,
+      stopGateContinuations: 0,
+      lastStopGateKey: null,
+      repeatedStopGateCount: 0,
+      gateFailureStreak: { gate: null, count: 0, lastError: null },
       gates: {
         ...(state.gates || {}),
         C: 'pending',
@@ -604,6 +674,10 @@ function cmdUnfreeze(repoRoot, config, flags, asJson) {
   const updated = writeState(repoRoot, config, {
     ...state,
     frozen: false,
+    stopGateContinuations: 0,
+    lastStopGateKey: null,
+    repeatedStopGateCount: 0,
+    gateFailureStreak: { gate: null, count: 0, lastError: null },
   });
   appendAuditLog(repoRoot, config, state.taskId, {
     event: 'unfreeze',
@@ -729,11 +803,15 @@ function cmdVerifyRun(repoRoot, config, flags, asJson) {
     return;
   }
 
+  const freezeWarn =
+    postFreezeCheck && !postFreezeCheck.ok
+      ? `\n[警告] 検証実行後に凍結スナップショット不一致を検出しました (${postFreezeCheck.reason})。テスト実行で未追跡の一時ファイルやキャッシュが生成されていないか確認してください。`
+      : '';
   printResult(
     {
       ok: true,
       ...record,
-      message: `検証コマンド "${checkName}" 成功 (ExitCode: 0, Log: ${logRelPath})`,
+      message: `検証コマンド "${checkName}" 成功 (ExitCode: 0, Log: ${logRelPath})${freezeWarn}`,
     },
     asJson
   );
@@ -884,10 +962,19 @@ function cmdResume(repoRoot, config, flags, asJson) {
   if (state.status === 'COMPLETED') {
     throw new Error(`タスク "${state.taskId}" は既に COMPLETED のため resume できません。`);
   }
+  if (state.status === 'ESCALATED' && !flags.force) {
+    throw new Error(
+      `タスク "${state.taskId}" は ESCALATED（人間エスカレーション済み）のため自動再開できません。人間の確認・指示後に再開する場合は "--force" を明示指定してください。`
+    );
+  }
   const updated = writeState(repoRoot, config, {
     ...state,
     status: 'IN_PROGRESS',
     blockedReason: null,
+    stopGateContinuations: 0,
+    lastStopGateKey: null,
+    repeatedStopGateCount: 0,
+    gateFailureStreak: { gate: null, count: 0, lastError: null },
     resumedAt: new Date().toISOString(),
   });
   writeActivePointer(repoRoot, config, state.taskId);

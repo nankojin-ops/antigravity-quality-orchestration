@@ -31,6 +31,22 @@ function isPlaceholder(value) {
   return PLACEHOLDER_PATTERNS.some((re) => re.test(trimmed));
 }
 
+/**
+ * 補足括弧やコメントが付いた値（例: "Approved (反証済み)", "PASS (TST-001)"）でも
+ * 先頭トークンが規定選択肢と一致すれば許容する。未選択テンプレート ("PASS / FAIL" 等) は除外する。
+ */
+function matchesLeadingChoice(value, allowedPattern) {
+  const clean = stripHtmlComments(value).trim();
+  if (!clean || isPlaceholder(clean)) {
+    return false;
+  }
+  if (/^[A-Za-z0-9_-]+\s*\/\s*[A-Za-z0-9_-]+/.test(clean)) {
+    return false;
+  }
+  const re = new RegExp(`^(?:${allowedPattern})(?=$|[\\s(（\\[:：,、-])`, 'i');
+  return re.test(clean);
+}
+
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -265,7 +281,7 @@ function validatePreflight(taskDir, state) {
   }
 
   const risk = extractMetaField(md, 'Risk level');
-  if (!/^(Low|Medium|High|Critical)$/i.test(risk)) {
+  if (!matchesLeadingChoice(risk, 'Low|Medium|High|Critical')) {
     errors.push(
       'task-brief.md の "Risk level" を Low / Medium / High / Critical のいずれか1つに確定してください。'
     );
@@ -297,7 +313,7 @@ function validateGateA(taskDir, state) {
   }
 
   const status = extractMetaField(md, 'Status');
-  if (!/^Approved$/i.test(status)) {
+  if (!matchesLeadingChoice(status, 'Approved')) {
     errors.push(`design.md の Status が "Approved" ではありません (現在: "${status || '未記入'}")。`);
   }
 
@@ -349,13 +365,13 @@ function validateGateB(taskDir, state) {
 
   if (matrixMd) {
     const beforeImpl = extractMetaField(matrixMd, 'Designed before implementation');
-    if (!/^Yes$/i.test(beforeImpl)) {
+    if (!matchesLeadingChoice(beforeImpl, 'Yes')) {
       errors.push(
         `test-matrix.md の "Designed before implementation" が "Yes" ではありません (現在: "${beforeImpl || '未記入'}")。`
       );
     }
     const blind = extractMetaField(matrixMd, 'Source-code-blind');
-    if (!/^Yes$/i.test(blind)) {
+    if (!matchesLeadingChoice(blind, 'Yes')) {
       errors.push(
         `test-matrix.md の "Source-code-blind" が "Yes" ではありません (現在: "${blind || '未記入'}")。`
       );
@@ -436,12 +452,12 @@ function validateGateD(repoRoot, config, taskDir, state) {
         `findings.md の Frozen tree hash (${meta.frozenTreeHash}) が凍結ハッシュ (${state.frozenTreeHash}) と一致しません。`
       );
     }
-    if (!/^(PASS|PASS_WITH_ACCEPTED_RISK|FAIL)$/i.test(meta.codeVerdict)) {
+    if (!matchesLeadingChoice(meta.codeVerdict, 'PASS|PASS_WITH_ACCEPTED_RISK|FAIL')) {
       errors.push(
         `findings.md の "code-reviewer verdict" を PASS / PASS_WITH_ACCEPTED_RISK / FAIL のいずれかで記入してください。`
       );
     }
-    if (!/^(PASS|PASS_WITH_ACCEPTED_RISK|FAIL)$/i.test(meta.secVerdict)) {
+    if (!matchesLeadingChoice(meta.secVerdict, 'PASS|PASS_WITH_ACCEPTED_RISK|FAIL')) {
       errors.push(
         `findings.md の "security-reviewer verdict" を PASS / PASS_WITH_ACCEPTED_RISK / FAIL のいずれかで記入してください。`
       );
@@ -469,7 +485,7 @@ function validateGateD(repoRoot, config, taskDir, state) {
       );
     }
 
-    if (!/^(PASS|FAIL|INCOMPLETE)$/i.test(vAuditor)) {
+    if (!matchesLeadingChoice(vAuditor, 'PASS|FAIL|INCOMPLETE')) {
       errors.push(
         'verification.md の "Auditor verdict" を PASS / FAIL / INCOMPLETE のいずれかで記入してください。'
       );
@@ -521,10 +537,12 @@ function normalizeSeverity(raw) {
 /**
  * findings.md の指摘テーブルから有効な全指摘行を抽出する。
  * Issue ID のプレフィックス（FIND- / SEC- / CR- / QA- 等）を固定せず網羅する。
+ * 過去ラウンドのテーブルが残存して同一 Issue ID が重複する場合は、後続行（最新ラウンド）を優先する。
  */
 function getFindingRows(findingsMd) {
   const tables = parseMarkdownTables(findingsMd);
   const matched = [];
+  const indexById = new Map();
   for (const tbl of tables) {
     const idKey = tbl.headers.find((h) =>
       ['issue id', 'finding id', 'id'].includes(h.toLowerCase())
@@ -541,19 +559,40 @@ function getFindingRows(findingsMd) {
       if (!id && !sev) {
         continue;
       }
-      matched.push({
+      const entry = {
         id: id || '(ID未記入)',
         severity: sev,
         status: stripHtmlComments(row.Status || ''),
         row,
-      });
+      };
+      if (id) {
+        if (indexById.has(id)) {
+          matched[indexById.get(id)] = entry;
+        } else {
+          indexById.set(id, matched.length);
+          matched.push(entry);
+        }
+      } else {
+        matched.push(entry);
+      }
     }
   }
   return matched;
 }
 
+function normalizeFindingStatus(statusVal) {
+  const clean = stripHtmlComments(statusVal).trim().toUpperCase();
+  if (!clean) {
+    return '';
+  }
+  const m = clean.match(
+    /^(CLOSED|RESOLVED|FIXED|ACCEPTED|WONTFIX|NOT_APPLICABLE|DISMISSED|OPEN)(?=$|[\s(（\[:：,、-])/
+  );
+  return m ? m[1] : clean;
+}
+
 function isFindingOpen(statusVal) {
-  const s = String(statusVal || '').trim().toUpperCase();
+  const s = normalizeFindingStatus(statusVal);
   if (!s) {
     return true;
   }
@@ -561,7 +600,7 @@ function isFindingOpen(statusVal) {
 }
 
 function isHighSeverityResolved(statusVal) {
-  const s = String(statusVal || '').trim().toUpperCase();
+  const s = normalizeFindingStatus(statusVal);
   return ['CLOSED', 'RESOLVED', 'FIXED', 'NOT_APPLICABLE', 'DISMISSED'].includes(s);
 }
 
@@ -575,10 +614,10 @@ function validateGateE(repoRoot, config, taskDir, state) {
 
   if (findingsMd) {
     const meta = parseFindingsVerdicts(findingsMd);
-    if (/^FAIL$/i.test(meta.codeVerdict)) {
+    if (matchesLeadingChoice(meta.codeVerdict, 'FAIL')) {
       errors.push('code-reviewer verdict が FAIL のため Gate E を通過できません。');
     }
-    if (/^FAIL$/i.test(meta.secVerdict)) {
+    if (matchesLeadingChoice(meta.secVerdict, 'FAIL')) {
       errors.push('security-reviewer verdict が FAIL のため Gate E を通過できません。');
     }
 
@@ -598,7 +637,7 @@ function validateGateE(repoRoot, config, taskDir, state) {
             `P2指摘 ${id} が OPEN のままです。修正するか、## Accepted risks にIDと理由・影響・回避策・承認者を記録してください。`
           );
         }
-      } else if (sev === 'P2' && status.toUpperCase() === 'ACCEPTED') {
+      } else if (sev === 'P2' && normalizeFindingStatus(status) === 'ACCEPTED') {
         if (!acceptedSection || !containsIdentifierToken(acceptedSection, id)) {
           errors.push(
             `P2指摘 ${id} が ACCEPTED ですが、## Accepted risks に理由・承認者の記録がありません。`
@@ -610,7 +649,7 @@ function validateGateE(repoRoot, config, taskDir, state) {
 
   if (verifMd) {
     const vAuditor = extractMetaField(verifMd, 'Auditor verdict');
-    if (!/^PASS$/i.test(vAuditor)) {
+    if (!matchesLeadingChoice(vAuditor, 'PASS')) {
       errors.push(
         `verification.md の Auditor verdict が PASS ではありません (現在: "${vAuditor || '未記入'}")。`
       );
@@ -664,7 +703,7 @@ function validateGateE(repoRoot, config, taskDir, state) {
         errors.push(`verification.md の Acceptance criteria traceability に ${acId} が未記載です。`);
       } else {
         const res = stripHtmlComments(matchRow.Result || '').toUpperCase();
-        if (!/^(PASS|PASSED|OK|VERIFIED|SUCCESS)$/i.test(res)) {
+        if (!matchesLeadingChoice(res, 'PASS|PASSED|OK|VERIFIED|SUCCESS')) {
           errors.push(
             `verification.md で ${acId} の結果が合格 (PASS) ではありません (Result=${res || '未記入'})。`
           );
@@ -694,7 +733,7 @@ function validateGateE(repoRoot, config, taskDir, state) {
       );
     }
 
-    if (!/^(PASS|PASS_WITH_ACCEPTED_RISK)$/i.test(accVerdict)) {
+    if (!matchesLeadingChoice(accVerdict, 'PASS|PASS_WITH_ACCEPTED_RISK')) {
       errors.push(
         `acceptance.md の "Final verdict" が PASS または PASS_WITH_ACCEPTED_RISK ではありません (現在: "${accVerdict || '未記入'}")。`
       );

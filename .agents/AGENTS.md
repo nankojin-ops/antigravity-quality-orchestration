@@ -12,7 +12,7 @@
 6. レビュー実施中は `harness.mjs freeze` により対象差分を凍結する。凍結中は `PreToolUse` Hook により品質記録以外の編集を禁止する。
 7. テストの「成功した」という文章ではなく、実行コマンド・終了コード・ログ・対象revision・`Frozen tree hash` で判定する。
 8. Critical / High（P0 / P1）の未解決指摘がある状態で完了扱いにしない。
-9. 3回の修正サイクルを超えても合格しない場合、未解決リスクを明示して人間にエスカレーション（`harness.mjs escalate`）する。
+9. Gate A（設計反証）と Gate C（実装↔QA）の差し戻しは各最大2回、Gate E の修正サイクルは最大3回を上限とする。上限超過または環境制約により自力解決不能な場合は、`harness.mjs escalate` または `harness.mjs block` で停止し、人間の明示指示なしに `resume` や再 `init` でループを再開しない。
 10. ユーザーの既存変更（`existingDirtyFiles`）を保持する。`git reset --hard`、無断の `checkout`/`revert`、作業ツリー破壊、`git push --force` / `-f` は全面禁止する。
 11. `review.diff` は Gate F のコミット前に必ず物理削除し、`.gitignore`（既存dirty時は `.git/info/exclude`）で除外する。`artifacts/agent-quality/` も `.gitignore` で除外し、コミット対象は本番コード・テスト（および初回のみ自動追記された `.gitignore`）とする。
 12. GitHub へのプッシュはハイブリッドブランチ運用とする：`main` / `master`（または detached HEAD）上なら作業ブランチ `agent/<task-id>` を自動作成し、既に作業ブランチ上ならそのままコミット＆プッシュする。
@@ -30,7 +30,7 @@
 
 1. `system-architect` を新規Subagentセッションで起動する。入力は task brief、既存アーキテクチャ資料、関連ソースの読み取り対象に限る。出力は設計案、データ/API契約、非機能要件、リスク、未決事項。
 2. 設計案ができた後、別の新規セッションで `design-challenger` を起動する。設計者の自己評価や会話履歴は渡さず、要求・受入条件・設計案のみ渡す。
-3. 重大な設計指摘が残る場合はアーキテクトに差し戻す。`design.md` に `Status: Approved` と反証・AC対応を記録し、`harness.mjs gate-check --gate A` を通過するまで実装計画へ進まない。
+3. P0 / P1 の重大な設計指摘が残る場合のみアーキテクトへ差し戻す（最大2回まで）。P2 / P3 は残存リスクとして記録し、設計承認をブロックしない。2回差し戻しても P0 / P1 が解消しない場合は `harness.mjs escalate` で人間へ引き継ぐ。承認時は `design.md` に `Status: Approved`（補足なし）と反証・AC対応を記録し、`harness.mjs gate-check --gate A` を通過してから実装計画へ進む。
 
 ### Gate B：実装計画とテスト先行設計
 
@@ -42,27 +42,27 @@
 
 7. `implementer` を起動する。原則として書き込み担当は一度に1エージェントとし、直接の `git commit` / `git push` / `git add -A` は禁止する。
 8. 実装者には、必要なユニットテスト、テスト結果、変更ファイル一覧、既知の制約、未解決点を提出させる。
-9. `qa-engineer` を読み取り専用で起動し、テストマトリクスに基づいて既存テストを実行・評価させる。不足テストは実装者へ追加させる。
-10. QAテスト完了後、`node .agents/harness/harness.mjs freeze` を実行して `review.diff` と `Frozen tree hash` を確定させ、`harness.mjs gate-check --gate C` で凍結状態を確認する。ここからレビュー終了まで変更を凍結する。
+9. `qa-engineer` を読み取り専用で起動し、テストマトリクスに基づいて既存テストを実行・評価させる。受入条件やマトリクス必須観点の不足・失敗がある場合のみ実装者へ追加・修正を依頼する（往復は最大2回まで。超過時は `escalate` または `block`）。
+10. QAテスト完了後、テスト実行で生成された不要な一時ファイル・キャッシュが未追跡差分として残っていないことを確認した上で `node .agents/harness/harness.mjs freeze` を実行し、`review.diff` と `Frozen tree hash` を確定させ、`harness.mjs gate-check --gate C` で凍結状態を確認する。ここからレビュー終了まで変更を凍結する。
 
 ### Gate D：独立レビューと実行監査（並列）
 
 11. 凍結した同じ対象revision・`Frozen tree hash` に対し、以下を新規セッションで並列起動する。
-    - `code-reviewer`：仕様適合、ロジック、境界値、エラーハンドリング、保守性、回帰、並行性をレビューし、`PASS` / `PASS_WITH_ACCEPTED_RISK` / `FAIL` を判定。
-    - `security-reviewer`：認証・認可、入力検証、秘密情報、インジェクション、暗号、依存関係、データ保護をレビューし、判定を明示。
-    - `verification-auditor`：`harness.mjs verify-freeze` で凍結一致を確認した上で非破壊のビルド・テスト・Lint・型チェックを監査し、`verification.md` へ結果を記録。
+    - `code-reviewer`：仕様適合、ロジック、境界値、エラーハンドリング、保守性、回帰、並行性をレビューし、未解決の P0 / P1 が1件以上ある場合のみ `FAIL`、P0 / P1 が0件で P2 が残る場合は `PASS_WITH_ACCEPTED_RISK`、P0〜P2 が0件（P3のみ含む）なら `PASS` を判定。
+    - `security-reviewer`：認証・認可、入力検証、秘密情報、インジェクション、暗号、依存関係、データ保護をレビューし、上記と同一基準で `PASS` / `PASS_WITH_ACCEPTED_RISK` / `FAIL` を明示。
+    - `verification-auditor`：`harness.mjs verify-freeze` で凍結一致を確認した上で非破壊のビルド・テスト・Lint・型チェックを監査し、`verification.md` へ結果を記録。環境制約（ツール未導入・外部遮断・資格情報不足等）によりコード修正で解消不能な `INCOMPLETE` となった場合は、無意味な修正ループへ入らず即座に `harness.mjs block --reason "..."` で停止する。
 12. レビュアーには実装者の自己評価・弁明を渡さない。要求、受入条件、設計、テストマトリクス、`review.diff`、関連ソース、テスト実行記録だけを渡す。
 13. `code-reviewer` と `security-reviewer` は読み取り専用とし、ファイルを書き換えさせない。
 14. Auditorの実行は `package.json`、Makefile、pyproject、CI設定等の正式な非破壊コマンド（`harness.mjs verify-run` 推奨）に限定する。デプロイ、DB migration、データ削除、外部書き込み、課金操作は禁止する。
 
 ### Gate E：指摘統合と修正ループ
 
-15. 親は各報告を `findings.md` に統合し、重複をまとめ、Issue ID・`Review round`・`Frozen tree hash`・各レビュアーの verdict を記録する。
+15. 親は各報告を `findings.md` に統合し、重複をまとめ、Issue ID・`Review round`・`Frozen tree hash`・各レビュアーの verdict を記録する。再レビュー時は過去ラウンドの `OPEN` 行を別テーブルに残したまま追記せず、同一テーブル内の該当行 `Status` をインプレース更新する。
 16. 実装者の反論は根拠と再現結果を要求し、親は要求・コード・実行結果で裁定する。
-17. P0 / P1 は必ず修正。P2 は原則修正し、残す場合は `## Accepted risks` に影響・回避策・承認者を記録する。P3 は対応判断を記録する。
-18. 修正を行う前に `node .agents/harness/harness.mjs unfreeze --reason remediation` を実行する。修正後は対象テストと回帰テストを再実行し、再び `freeze` → Gate D 並列再レビューを行う。
-19. 同じ根本原因が再発した場合は、局所パッチを止め、設計・責務境界・テスト戦略を再検討する。
-20. 最大3回の修正サイクル（`unfreeze` が上限超過で自動拒否）で合格しない場合は `ESCALATED` となり人間へ引き継ぐ。合格時は `acceptance.md` を作成し、`harness.mjs gate-check --gate E` を通過する。
+17. P0 / P1 は必ず修正する。P2 は修正するか、`## Accepted risks` に Issue ID・影響・回避策・承認者を記録して `ACCEPTED` とする（P2 のみ残存で収束しない場合はリスク受容を優先検討する）。P3 は対応判断を記録するのみで、P3 を理由に修正サイクルを開始しない。
+18. 修正を行う前に `node .agents/harness/harness.mjs unfreeze --reason remediation` を実行する。修正後は対象テストと回帰テストを再実行し、再び `freeze` → Gate D 並列再レビューを行う。Round 2 以降の再レビュー依頼では、前回指摘の解消確認と修正差分による新たな P0 / P1 回帰の検証にスコープを限定する旨を明記する。
+19. 同じ根本原因や同一検証エラーが2回連続で解消しない場合は、局所パッチの反復を止め、残サイクルを消費し切らずに `harness.mjs block` または `harness.mjs escalate` で人間判断を仰ぐ。
+20. 最大3回の修正サイクル（`unfreeze` が上限超過で自動拒否）で合格しない場合は `ESCALATED` となり人間へ引き継ぐ。`ESCALATED` 状態になったタスクを人間の明示指示なしに `resume` や再 `init` で再開してはならない。合格時は `acceptance.md` を作成し、`harness.mjs gate-check --gate E` を通過する。
 
 ### Gate F：クリーンアップ・自動コミット・GitHub自動プッシュ
 
@@ -105,3 +105,11 @@ Subagentは親の会話履歴を前提にしていない。依頼ごとにタス
 - 対象revision / `Frozen tree hash` / 実行コマンド / 実行環境 / 開始・終了と終了コード / pass・fail・skip件数 / ログ保存先 / 未実施項目と理由
 
 「問題なし」「テスト成功」だけの報告は禁止。確認した観点、方法、証跡を必ず記録する。
+
+### ハーネス機械検証用フォーマット規約
+- `gate-check` のパース失敗による不要な再試行を防ぐため、以下のメタフィールド・列値には補足括弧や日本語訳を付けず規定トークンのみを記入する。
+  - `design.md`: `Status: Approved`
+  - `test-matrix.md`: `Designed before implementation: Yes`、`Source-code-blind: Yes`
+  - `findings.md`: verdict は `PASS` / `PASS_WITH_ACCEPTED_RISK` / `FAIL`、テーブルの `Status` 列は `OPEN` / `FIXED` / `RESOLVED` / `CLOSED` / `ACCEPTED` / `WONTFIX` / `DISMISSED`（例：`FIXED (Round 2)` のような補足追記は禁止）
+  - `verification.md`: `Auditor verdict` は `PASS` / `FAIL` / `INCOMPLETE`、AC対応表の `Result` 列は `PASS` / `FAIL`
+  - `acceptance.md`: `Final verdict` は `PASS` / `PASS_WITH_ACCEPTED_RISK`
