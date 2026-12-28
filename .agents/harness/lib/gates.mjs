@@ -9,6 +9,7 @@ const PLACEHOLDER_PATTERNS = [
   /^TBD$/i,
   /^TODO$/i,
   /^Draft\s*\/\s*Challenged\s*\/\s*Approved\s*\/\s*Rework$/i,
+  /^Approved\s*\/\s*RevisionRequested$/i,
   /^Low\s*\/\s*Medium\s*\/\s*High\s*\/\s*Critical$/i,
   /^Yes\s*\/\s*No$/i,
   /^PASS\s*\/\s*PASS_WITH_ACCEPTED_RISK\s*\/\s*FAIL$/i,
@@ -284,6 +285,13 @@ function validatePreflight(taskDir, state) {
   if (!matchesLeadingChoice(risk, 'Low|Medium|High|Critical')) {
     errors.push(
       'task-brief.md の "Risk level" を Low / Medium / High / Critical のいずれか1つに確定してください。'
+    );
+  }
+
+  const userReview = extractMetaField(md, 'User review');
+  if (!matchesLeadingChoice(userReview, 'Approved')) {
+    errors.push(
+      'task-brief.md の "User review" が Approved になっていません。要件定義をユーザーに提示して承認を得てから "User review: Approved" を記録してください。'
     );
   }
 
