@@ -5,6 +5,7 @@
 - Requester / owner:
 - Date:
 - Risk level: PENDING <!-- Low / Medium / High / Critical -->
+- User review: PENDING <!-- Approved / RevisionRequested -->
 - Target revision / initial working tree:
 - Base branch:
 - Target delivery branch:
@@ -35,3 +36,8 @@
 ## Existing user changes to preserve
 
 ## Approved commands / environment restrictions
+
+## User review record
+- Reviewed by:
+- Decision / notes:
+

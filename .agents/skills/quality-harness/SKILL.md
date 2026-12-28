@@ -17,6 +17,8 @@ description: Operates the deterministic orchestration harness CLI (node .agents/
    - タスク開始前の未コミット変更（`existingDirtyFiles`）を自動スナップショットし、保護対象として隔離する。
    - `.gitignore`（または既存dirty時は `.git/info/exclude`）へ `review.diff`、`**/review.diff`、`artifacts/agent-quality/` を自動登録する。
 
+   - `task-brief.md` の要件定義完了後は、設計へ進む前にユーザーへ要件を提示し、`block --reason "要件定義のユーザーレビュー待ち"` で一時停止して承認を得る。ユーザーの明示承認後に `resume` して `User review: Approved` を記録する。
+
 2. **ゲート検証（Preflight / Gate A〜E）**
    ```bash
    node .agents/harness/harness.mjs gate-check --gate preflight
@@ -26,6 +28,7 @@ description: Operates the deterministic orchestration harness CLI (node .agents/
    node .agents/harness/harness.mjs gate-check --gate D
    node .agents/harness/harness.mjs gate-check --gate E
    ```
+   - `preflight` は `task-brief.md` の `User review: Approved` を含む要件定義項目を検証する。
    - 非ゼロ終了コードの場合、出力された不足事項を解消するまで次工程へ進まない。
 
 3. **実装凍結とスナップショット生成（Gate C 終端）**

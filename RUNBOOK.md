@@ -14,7 +14,7 @@ node .agents/harness/harness.mjs init --task-id <task-id> --title "<タスク概
 
 | 段階 | ゲート | Subagent | ハーネス操作 | 変更権限 |
 |---|---|---|---|---|
-| 初期化 | Preflight | (親) | `init`, `gate-check --gate preflight` | 品質記録のみ |
+| 初期化・要件定義 | Preflight | (親) → ユーザーレビュー | `init`, `block`（レビュー待ち）, `resume`, `gate-check --gate preflight` | 品質記録のみ |
 | 設計 | Gate A | `system-architect` → `design-challenger` | `gate-check --gate A` | なし |
 | 計画/QA設計 | Gate B | `tech-lead` & `qa-test-designer` | `gate-check --gate B` | なし（`qa-test-designer` は `tools: []` のため資料本文を直接渡す） |
 | 実装/QA実行 | Gate C | `implementer` → `qa-engineer` | `freeze`, `gate-check --gate C` | `implementer`: 実装範囲のみ（commit/push禁止）<br>`qa-engineer`: 読み取り + 非破壊コマンド |

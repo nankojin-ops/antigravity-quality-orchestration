@@ -6,6 +6,7 @@
 
 - 親エージェントを唯一のオーケストレーター／品質ゲート責任者にする。
 - Antigravity `hooks.json`（`SessionStart` / `PreToolUse` / `PostToolUse` / `Stop`）と Node.js ハーネスCLI（`harness.mjs`）により、ルール遵守・差分凍結・各種ループ上限／サーキットブレーカー・`review.diff` 削除を機械的に強制する。
+- 要件定義（`task-brief.md`）完了時点で `harness.mjs block` により一時停止してユーザーレビューを受け、`User review: Approved` を機械検証してから設計（Gate A）へ進む。
 - 設計者と設計チャレンジャーを分け、実装前に設計の弱点を洗い出す。
 - QAテスト設計者には実装コードを見せず、要求から先にテスト観点を作らせる。
 - 実装完了後に変更を凍結し、コードレビュー・セキュリティレビュー・検証監査を独立したSubagentで並列実行する。

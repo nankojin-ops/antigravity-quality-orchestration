@@ -4,7 +4,7 @@
 
 ## 0. 不変条件
 
-1. 要求仕様・受入条件・対象範囲・完了条件を記録し、`harness.mjs init` と `gate-check --gate preflight` を通過してから設計・実装を始める。
+1. 要求仕様・受入条件・対象範囲・完了条件を記録し、`harness.mjs init`、要件定義のユーザーレビュー承認（`User review: Approved`）、および `gate-check --gate preflight` を通過してから設計・実装を始める。
 2. 設計レビューと実装レビューは独立したSubagentセッションで行う。
 3. QAテスト設計者には、実装コードや実装者の説明を見せず、要求・受入条件から先にテスト観点を作らせる。
 4. 実装者は本番コードと自動テストコードの変更責任を持つ。QAエンジニアは読み取り専用でテストを実行・評価し、不足テストは実装者へ追加依頼する。
@@ -21,7 +21,8 @@
 
 - リポジトリの構造、言語・フレームワーク、既存ルール、CI設定、テストコマンド、現在のブランチ、リモート設定を調査する。
 - `node .agents/harness/harness.mjs init --task-id <task-id> --title "<概要>"` を実行し、`artifacts/agent-quality/<task-id>/` へテンプレート複製、既存未コミット変更のスナップショット隔離、`.gitignore` / `.git/info/exclude` 保護設定を行う。
-- 要求を機能要件・非機能要件・制約・対象外に分解し、`task-brief.md` に検証可能な受入条件（`AC-xxx`）とリスク（Low / Medium / High / Critical）を記録する。
+- 要求を機能要件・非機能要件・制約・対象外に分解し、`task-brief.md` に検証可能な受入条件（`AC-xxx`）とリスク（Low / Medium / High / Critical）を記録する（この時点では `User review: PENDING`）。
+- **要件定義のユーザーレビュー（必須）**：`task-brief.md` 作成完了後、設計へ進む前に要件定義の要点をユーザーへ提示し、レビューと承認を求める。`Stop` Hook の自動継続を防ぐため `node .agents/harness/harness.mjs block --reason "要件定義のユーザーレビュー待ち"` で一時停止する。修正指示があれば `resume` 後に `task-brief.md` を更新して再レビューを依頼する。ユーザーの明示的な承認を得たら `resume` し、`task-brief.md` に `User review: Approved`（補足なし）を記録する（ユーザー承認なしに独断で `Approved` に書き換えてはならない）。
 - `node .agents/harness/harness.mjs gate-check --gate preflight` が合格するまで Gate A へ進まない。
 
 ## 2. 必須実行順序（Gate A〜F）
@@ -108,6 +109,7 @@ Subagentは親の会話履歴を前提にしていない。依頼ごとにタス
 
 ### ハーネス機械検証用フォーマット規約
 - `gate-check` のパース失敗による不要な再試行を防ぐため、以下のメタフィールド・列値には補足括弧や日本語訳を付けず規定トークンのみを記入する。
+  - `task-brief.md`: `User review: Approved`
   - `design.md`: `Status: Approved`
   - `test-matrix.md`: `Designed before implementation: Yes`、`Source-code-blind: Yes`
   - `findings.md`: verdict は `PASS` / `PASS_WITH_ACCEPTED_RISK` / `FAIL`、テーブルの `Status` 列は `OPEN` / `FIXED` / `RESOLVED` / `CLOSED` / `ACCEPTED` / `WONTFIX` / `DISMISSED`（例：`FIXED (Round 2)` のような補足追記は禁止）

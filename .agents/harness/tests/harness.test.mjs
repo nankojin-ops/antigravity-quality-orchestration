@@ -117,6 +117,7 @@ function fillValidPreflight(taskDir, taskId) {
 - Requester / owner: user
 - Date: 2026-11-25
 - Risk level: Medium
+- User review: Approved
 - Target revision / initial working tree: HEAD
 - Base branch: main
 - Target delivery branch: agent/${taskId}
@@ -851,6 +852,7 @@ test('12. Gate A/E regression: rejects P0/P1 below HTML comment, non-FIND IDs, P
       `# Task Brief
 - Task ID: ${taskId}
 - Risk level: Low
+- User review: Approved
 
 ## Functional requirements
 | Requirement ID | Requirement |
@@ -1571,3 +1573,87 @@ test('18. resume --extra-cycles requires --force, validates positive integer, pr
     env.cleanup();
   }
 });
+
+test('19. Preflight requires User review: Approved and supports block/resume user review flow', () => {
+  const env = setupTempRepo();
+  try {
+    const taskId = 'user-review-preflight';
+    runHarness(env.repoDir, ['init', '--task-id', taskId, '--title', 'User review test']);
+    const taskDir = path.join(env.repoDir, 'artifacts', 'agent-quality', taskId);
+    const briefPath = path.join(taskDir, 'task-brief.md');
+    const agentsDir = path.join(env.repoDir, '.agents');
+    const commonCtx = { workspacePaths: [env.repoDir], cwd: env.repoDir };
+
+    const writeBrief = (userReviewLine) => {
+      fs.writeFileSync(
+        briefPath,
+        `# Task Brief
+
+- Task ID: ${taskId}
+- Title: User review test
+- Requester / owner: user
+- Date: 2026-12-28
+- Risk level: Low
+${userReviewLine}
+- Target revision / initial working tree: HEAD
+- Base branch: main
+- Target delivery branch: agent/${taskId}
+- Remote: origin
+
+## Functional requirements
+| Requirement ID | Requirement | Priority | Notes |
+|---|---|---|---|
+| REQ-001 | Add feature | P1 | |
+
+## Acceptance criteria
+| Acceptance ID | Given / When / Then or measurable condition | Verification method |
+|---|---|---|
+| AC-001 | Feature works | unit test |
+`,
+        'utf8'
+      );
+    };
+
+    // 1. PENDING のままでは preflight が失敗する
+    writeBrief('- User review: PENDING <!-- Approved / RevisionRequested -->');
+    const failPending = runHarness(env.repoDir, ['gate-check', '--gate', 'preflight'], false);
+    assert.equal(failPending.data.ok, false);
+    assert.ok(failPending.data.errors.some((e) => e.includes('User review')));
+
+    // 2. RevisionRequested でも preflight が失敗する
+    writeBrief('- User review: RevisionRequested');
+    const failRev = runHarness(env.repoDir, ['gate-check', '--gate', 'preflight'], false);
+    assert.equal(failRev.data.ok, false);
+    assert.ok(failRev.data.errors.some((e) => e.includes('User review')));
+
+    // 3. 未選択の選択肢文字列や行欠落でも preflight が失敗する
+    writeBrief('- User review: Approved / RevisionRequested');
+    const failTemplate = runHarness(env.repoDir, ['gate-check', '--gate', 'preflight'], false);
+    assert.equal(failTemplate.data.ok, false);
+
+    writeBrief('');
+    const failMissing = runHarness(env.repoDir, ['gate-check', '--gate', 'preflight'], false);
+    assert.equal(failMissing.data.ok, false);
+
+    // 4. ユーザーレビュー待ちで block すると Stop Hook が安全に停止を許可する
+    const blocked = runHarness(env.repoDir, ['block', '--reason', '要件定義のユーザーレビュー待ち']);
+    assert.equal(blocked.data.status, 'BLOCKED');
+    const stopWhileReview = runHook(agentsDir, 'harness/hooks/stop-gate.mjs', {
+      ...commonCtx,
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      continuationActive: false,
+    });
+    assert.equal(stopWhileReview.decision, 'allow');
+
+    // 5. ユーザー承認後に resume し、User review: Approved を記録すると preflight が合格する
+    const resumed = runHarness(env.repoDir, ['resume']);
+    assert.equal(resumed.data.status, 'IN_PROGRESS');
+    writeBrief('- User review: Approved');
+    const passed = runHarness(env.repoDir, ['gate-check', '--gate', 'preflight']);
+    assert.equal(passed.data.ok, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
